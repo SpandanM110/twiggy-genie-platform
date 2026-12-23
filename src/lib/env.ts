@@ -7,7 +7,7 @@ const envSchema = z.object({
   GROQ_BASE_URL: z.string().url().default("https://api.groq.com/openai/v1"),
   FREEAI_API_KEY: z.string().optional(),
   FREEAI_MODEL: z.string().default("auto/coding:free"),
-  FREEAI_BASE_URL: z.string().url().default("https://api.freeai.dev/v1"),
+  FREEAI_BASE_URL: z.string().url().default("https://www.freeai.com/api/v1"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   AUTH_TOKEN_SECRET: z.string().default("dev-auth-token-secret-change-in-production"),
   SESSION_SECRET: z.string().default("dev-session-secret-change-in-production"),

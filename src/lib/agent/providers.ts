@@ -63,7 +63,7 @@ export function getConfiguredProviders(): ProviderConfig[] {
   if (process.env.FREEAI_API_KEY?.trim()) {
     providers.push({
       name: "freeai",
-      baseUrl: (process.env.FREEAI_BASE_URL ?? "https://api.freeai.dev/v1").replace(/\/+$/, ""),
+      baseUrl: (process.env.FREEAI_BASE_URL ?? "https://www.freeai.com/api/v1").replace(/\/+$/, ""),
       apiKey: process.env.FREEAI_API_KEY.trim(),
       model: process.env.FREEAI_MODEL?.trim() || "auto/coding:free",
     });
