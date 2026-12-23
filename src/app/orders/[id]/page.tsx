@@ -1,16 +1,29 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Clock, Loader2, XCircle } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 
+const DeliveryRouteMap = dynamic(() => import("@/components/DeliveryRouteMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[280px] items-center justify-center rounded-2xl border border-slate-200 bg-white">
+      <Loader2 className="h-6 w-6 animate-spin text-orange-600" />
+    </div>
+  ),
+});
+
 interface TrackedOrder {
   orderId: string;
   status: string;
+  progress?: number;
   canCancel: boolean;
-  restaurant: { id: string; name: string; city: string };
+  restaurant: { id: string; name: string; city: string; lat?: number; lng?: number };
+  deliveryLat?: number;
+  deliveryLng?: number;
   items: Array<{ dishId: string; name: string; quantity: number; unitPriceRupees: number }>;
   subtotalRupees: number;
   deliveryFeeRupees: number;
@@ -167,6 +180,22 @@ export default function OrderTrackingPage() {
                 </div>
               )}
             </div>
+
+            {typeof order.restaurant.lat === "number" &&
+              typeof order.restaurant.lng === "number" &&
+              typeof order.deliveryLat === "number" &&
+              typeof order.deliveryLng === "number" && (
+                <DeliveryRouteMap
+                  restaurantName={order.restaurant.name}
+                  restaurantLat={order.restaurant.lat}
+                  restaurantLng={order.restaurant.lng}
+                  deliveryAddress={order.deliveryAddress}
+                  deliveryLat={order.deliveryLat}
+                  deliveryLng={order.deliveryLng}
+                  status={order.status}
+                  progress={order.progress ?? 0}
+                />
+              )}
 
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <h2 className="font-bold text-slate-900">Order Summary</h2>

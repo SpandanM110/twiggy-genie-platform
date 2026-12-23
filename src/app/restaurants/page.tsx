@@ -1,9 +1,19 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { Search, Star, Clock, MapPin, Loader2 } from "lucide-react";
+import { Search, Star, Clock, MapPin, Loader2, LayoutGrid, Map as MapIcon } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+
+const RestaurantMap = dynamic(() => import("@/components/RestaurantMap"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex h-[520px] items-center justify-center rounded-2xl border border-slate-200 bg-white">
+      <Loader2 className="h-8 w-8 animate-spin text-orange-600" />
+    </div>
+  ),
+});
 
 interface RestaurantItem {
   id: string;
@@ -14,6 +24,8 @@ interface RestaurantItem {
   rating: number;
   openHours: string;
   isOpen: boolean;
+  lat: number;
+  lng: number;
   priceBand: number;
   minPriceRupees: number;
   matchingDishCount: number;
@@ -43,6 +55,7 @@ export default function RestaurantsPage() {
   const [diet, setDiet] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [openOnly, setOpenOnly] = useState(true);
+  const [viewMode, setViewMode] = useState<"list" | "map">("list");
 
   useEffect(() => {
     fetch("/api/profile")
@@ -89,9 +102,37 @@ export default function RestaurantsPage() {
               Live data from 120 restaurants across 6 cities with ETA &amp; dietary filtering.
             </p>
           </div>
-          <span className="text-sm font-medium text-slate-600">
-            {restaurants.length} matching
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-sm font-medium text-slate-600">
+              {restaurants.length} matching
+            </span>
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === "list"
+                    ? "bg-orange-600 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                List
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("map")}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer ${
+                  viewMode === "map"
+                    ? "bg-orange-600 text-white"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                Map
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="mt-5 grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-6">
@@ -170,6 +211,10 @@ export default function RestaurantsPage() {
         ) : restaurants.length === 0 ? (
           <div className="mt-10 rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
             No restaurants matched your filters. Try clearing a filter.
+          </div>
+        ) : viewMode === "map" ? (
+          <div className="mt-6">
+            <RestaurantMap restaurants={restaurants} />
           </div>
         ) : (
           <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

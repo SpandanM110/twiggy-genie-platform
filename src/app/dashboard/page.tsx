@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { CartPanel, type CartData } from "@/components/CartPanel";
+import { GenieToolCards, type GenieToolCardData } from "@/components/GenieToolCards";
 
 interface UserProfile {
   id: string;
@@ -23,11 +24,7 @@ interface UserProfile {
   defaultBudgetPaise: number | null;
 }
 
-interface ToolEvent {
-  tool: string;
-  status: "running" | "ok" | "error";
-  args?: Record<string, unknown>;
-}
+type ToolEvent = GenieToolCardData;
 
 interface ChatMessage {
   id: string;
@@ -204,7 +201,11 @@ export default function DashboardPage() {
                     (t) => t.tool === event.tool && t.status === "running",
                   );
                   if (idx >= 0) {
-                    nextTools[idx] = { ...nextTools[idx], status: event.ok ? "ok" : "error" };
+                    nextTools[idx] = {
+                      ...nextTools[idx],
+                      status: event.ok ? "ok" : "error",
+                      data: event.data,
+                    };
                   }
                   return { ...m, tools: nextTools };
                 }),
@@ -329,6 +330,16 @@ export default function DashboardPage() {
                   <div className="whitespace-pre-wrap">
                     {msg.content ? renderSimpleMarkdown(msg.content) : sending ? "Thinking…" : ""}
                   </div>
+
+                  {msg.tools && msg.tools.length > 0 && (
+                    <GenieToolCards
+                      tools={msg.tools}
+                      onExploreMenu={(restaurantId) =>
+                        sendMessage(`Show me the menu for ${restaurantId}`)
+                      }
+                      onCartUpdate={setCart}
+                    />
+                  )}
 
                   {msg.provider && (
                     <p className="mt-2 text-[10px] text-slate-400">

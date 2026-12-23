@@ -1,5 +1,6 @@
 import { Plug, ShieldCheck, Terminal } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import McpPlayground from "@/components/McpPlayground";
 
 const TOOLS = [
   { name: "search_restaurants", desc: "Search open restaurants by city, cuisine, diet, budget, rating, and ETA." },
@@ -27,6 +28,8 @@ export default function McpGuidePage() {
             <code className="rounded bg-slate-200 px-1.5 py-0.5">/mcp</code> using a Bearer token.
           </p>
         </div>
+
+        <McpPlayground />
 
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
           <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900">

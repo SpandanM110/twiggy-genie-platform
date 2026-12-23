@@ -4,6 +4,7 @@ import { getDb, schema } from "@/db";
 import type { OrderStatus } from "@/db/schema";
 import type { AuthenticatedUser } from "@/lib/auth";
 import {
+  CITY_CENTROIDS,
   CONFIRMATION_TTL_MINUTES,
   DEFAULT_DELIVERY_FEE_PAISE,
   formatRupees,
@@ -581,6 +582,27 @@ export async function trackOrder(user: AuthenticatedUser, orderId: string) {
   const status = computeSimulatedStatus(row.order);
   const canCancel = CANCELLABLE_STATUSES.has(status);
   const now = new Date();
+  const totalMs = Math.max(
+    row.order.estimatedDeliveryAt.getTime() - row.order.createdAt.getTime(),
+    5 * 60 * 1000,
+  );
+  const elapsedMs = Math.max(0, now.getTime() - row.order.createdAt.getTime());
+  const progress =
+    status === "DELIVERED"
+      ? 1
+      : status === "CANCELLED"
+        ? 0
+        : Math.min(0.98, Math.round((elapsedMs / totalMs) * 100) / 100);
+
+  const cityCentroid = CITY_CENTROIDS[row.restaurant.city] ?? {
+    lat: row.restaurant.lat + 0.03,
+    lng: row.restaurant.lng + 0.03,
+  };
+  const deliveryLat =
+    typeof user.defaultAddress?.lat === "number" ? user.defaultAddress.lat : cityCentroid.lat;
+  const deliveryLng =
+    typeof user.defaultAddress?.lng === "number" ? user.defaultAddress.lng : cityCentroid.lng;
+
   const remainingMinutes =
     status === "DELIVERED" || status === "CANCELLED"
       ? 0
@@ -592,12 +614,17 @@ export async function trackOrder(user: AuthenticatedUser, orderId: string) {
   return {
     orderId: row.order.id,
     status,
+    progress,
     canCancel,
     restaurant: {
       id: row.restaurant.id,
       name: row.restaurant.name,
       city: row.restaurant.city,
+      lat: row.restaurant.lat,
+      lng: row.restaurant.lng,
     },
+    deliveryLat,
+    deliveryLng,
     items: items.map((i) => ({
       dishId: i.dishId,
       name: i.dishName,
