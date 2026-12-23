@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import bcrypt from "bcryptjs";
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { getDb, schema } from "@/db";
 import type { DietType } from "@/db/schema";
@@ -239,15 +239,41 @@ export async function createEvalUserAndToken(profile: {
   return { token, userId: created.id, expiresAt };
 }
 
-// Simple in-memory sliding-window rate limiter for /api/eval/token (per-IP best effort in serverless)
-const evalRateMap = new Map<string, number[]>();
-export function checkEvalRateLimit(ip: string, maxRequests = 60, windowMs = 60_000): boolean {
-  const now = Date.now();
-  const timestamps = (evalRateMap.get(ip) ?? []).filter((t) => now - t < windowMs);
-  if (timestamps.length >= maxRequests) {
+/**
+ * Distributed PostgreSQL-backed sliding-window rate limiter for /api/eval/token.
+ * Safe across multiple serverless Vercel instances (zero process-local state).
+ */
+export async function checkEvalRateLimit(
+  ip: string,
+  maxRequests = 60,
+  windowMs = 60_000,
+): Promise<boolean> {
+  const db = await getDb();
+  const clientKey = crypto.createHash("sha256").update(ip || "unknown").digest("hex").slice(0, 32);
+  const now = new Date();
+  const windowStart = new Date(now.getTime() - windowMs);
+  const cleanupCutoff = new Date(now.getTime() - windowMs * 5);
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(schema.evalRateLimits)
+    .where(
+      and(
+        eq(schema.evalRateLimits.clientKey, clientKey),
+        gt(schema.evalRateLimits.createdAt, windowStart),
+      ),
+    );
+
+  if ((countRow?.count ?? 0) >= maxRequests) {
     return false;
   }
-  timestamps.push(now);
-  evalRateMap.set(ip, timestamps);
+
+  await db.insert(schema.evalRateLimits).values({ clientKey, createdAt: now });
+  // Opportunistic cleanup of expired buckets
+  await db
+    .delete(schema.evalRateLimits)
+    .where(lt(schema.evalRateLimits.createdAt, cleanupCutoff))
+    .catch(() => undefined);
+
   return true;
 }

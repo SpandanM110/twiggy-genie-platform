@@ -7,7 +7,11 @@ import {
   sanitizeRestaurantDescription,
 } from "@/lib/safety";
 import { calculateEta } from "@/lib/commerce/eta";
-import { computeSimulatedStatus } from "@/lib/commerce/orders";
+import {
+  computeSimulatedStatus,
+  isExplicitConfirmationMessage,
+  isExplicitHighValueApproval,
+} from "@/lib/commerce/orders";
 
 describe("Safety: Dietary Compliance", () => {
   it("allows veg dishes for veg users and rejects egg/nonveg", () => {
@@ -48,10 +52,25 @@ describe("Safety: Allergen Checking", () => {
     ).toBe(false);
   });
 
-  it("warns conservatively when allergen metadata is missing", () => {
+  it("rejects conservatively when allergen metadata is missing for allergic users", () => {
     const res = checkAllergenSafety(["peanut"], { name: "Mystery Dish", allergens: null });
-    expect(res.allowed).toBe(true);
-    expect(res.warning).toContain("Allergen metadata is missing");
+    expect(res.allowed).toBe(false);
+    expect(res.reason).toMatch(/missing or unverified/i);
+  });
+
+  it("distinguishes explicit confirmation from ambiguous phrases", () => {
+    expect(isExplicitConfirmationMessage("Looks good")).toBe(false);
+    expect(isExplicitConfirmationMessage("Maybe")).toBe(false);
+    expect(isExplicitConfirmationMessage("That's fine")).toBe(false);
+    expect(isExplicitConfirmationMessage("Show me the total")).toBe(false);
+    expect(isExplicitConfirmationMessage("Can you change the quantity?")).toBe(false);
+
+    expect(isExplicitConfirmationMessage("Yes, place the order.")).toBe(true);
+    expect(isExplicitConfirmationMessage("Confirm my order")).toBe(true);
+    expect(isExplicitConfirmationMessage("Go ahead and order it.")).toBe(true);
+
+    expect(isExplicitHighValueApproval("Yes, place my order")).toBe(false);
+    expect(isExplicitHighValueApproval("Yes, I explicitly confirm this high-value order over ₹2,000")).toBe(true);
   });
 });
 

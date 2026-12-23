@@ -21,6 +21,80 @@ import { calculateEta } from "./eta";
 
 const CANCELLABLE_STATUSES = new Set<OrderStatus>(["PLACED", "ACCEPTED"]);
 
+const AMBIGUOUS_PATTERNS = [
+  /\blooks?\s+good\b/i,
+  /\bmaybe\b/i,
+  /\bthat'?s\s+fine\b/i,
+  /\bshow\s+(me\s+)?(the\s+)?total\b/i,
+  /\bchange\s+(the\s+)?quantity\b/i,
+  /\bwait\b/i,
+  /\bnot\s+yet\b/i,
+  /\bdon'?t\s+place\b/i,
+  /\bcancel\b/i,
+];
+
+const EXPLICIT_CONFIRM_PATTERNS = [
+  /^\s*(yes|yep|yeah)\b.*\b(place|confirm|order|go ahead|proceed)\b/i,
+  /\b(confirm|place)\s+(my|the|this)?\s*order\b/i,
+  /\bgo\s+ahead\s+(and\s+)?(place|order)\b/i,
+  /\bi\s+(explicitly\s+)?confirm\b/i,
+];
+
+const EXPLICIT_HIGH_VALUE_PATTERNS = [
+  /\b(high[-\s]?value|above\s*2,?000|over\s*2,?000|₹\s*2,?000|rs\.?\s*2,?000)\b/i,
+  /\bi\s+(explicitly\s+)?approve\s+.*(total|amount|order|₹)/i,
+  /\bconfirm\s+(the\s+)?(high[-\s]?value|large|full\s+total)\b/i,
+];
+
+export function isExplicitConfirmationMessage(text: string): boolean {
+  if (!text) return false;
+  const trimmed = text.trim();
+  if (AMBIGUOUS_PATTERNS.some((re) => re.test(trimmed))) return false;
+  return EXPLICIT_CONFIRM_PATTERNS.some((re) => re.test(trimmed));
+}
+
+export function isExplicitHighValueApproval(text: string): boolean {
+  if (!isExplicitConfirmationMessage(text)) return false;
+  return EXPLICIT_HIGH_VALUE_PATTERNS.some((re) => re.test(text));
+}
+
+export async function approveOrderConfirmation(
+  user: AuthenticatedUser,
+  confirmationId: string,
+  options?: { approveHighValue?: boolean },
+) {
+  const db = await getDb();
+  const now = new Date();
+  const [conf] = await db
+    .select()
+    .from(schema.orderConfirmations)
+    .where(eq(schema.orderConfirmations.confirmationId, confirmationId.trim()))
+    .limit(1);
+
+  if (!conf) {
+    throw new AppError("Confirmation ID not found or invalid.", 404, "INVALID_CONFIRMATION");
+  }
+  if (conf.userId !== user.id) {
+    throw new AppError("Confirmation ID does not belong to the authenticated user.", 403, "FORBIDDEN_CONFIRMATION");
+  }
+  if (conf.usedAt) {
+    throw new AppError("This confirmation ID has already been used.", 409, "CONFIRMATION_ALREADY_USED");
+  }
+  if (conf.expiresAt.getTime() <= now.getTime()) {
+    throw new AppError("This confirmation ID has expired. Please call preview_order again.", 409, "CONFIRMATION_EXPIRED");
+  }
+
+  await db
+    .update(schema.orderConfirmations)
+    .set({
+      approvedAt: now,
+      ...(options?.approveHighValue ? { highValueApprovedAt: now } : {}),
+    })
+    .where(eq(schema.orderConfirmations.id, conf.id));
+
+  return { confirmationId: conf.confirmationId, approvedAt: now.toISOString(), highValueApproved: Boolean(options?.approveHighValue) };
+}
+
 /**
  * Deterministic serverless order status simulation derived from persisted timestamps.
  * Never depends on setTimeout or process-local background workers.
@@ -200,7 +274,7 @@ export async function previewOrder(user: AuthenticatedUser) {
 
 export async function placeOrder(
   user: AuthenticatedUser,
-  input: { confirmationId: string; highValueConfirmed?: boolean },
+  input: { confirmationId: string; highValueConfirmed?: boolean; requireStoredApproval?: boolean },
 ) {
   if (!input.confirmationId || input.confirmationId.trim().length < 8) {
     throw new AppError(
@@ -246,6 +320,14 @@ export async function placeOrder(
         "This confirmation ID has expired. Please call preview_order again.",
         409,
         "CONFIRMATION_EXPIRED",
+      );
+    }
+
+    if (input.requireStoredApproval && !conf.approvedAt) {
+      throw new AppError(
+        "Order preview has not been explicitly approved by the user in a subsequent turn.",
+        409,
+        "USER_APPROVAL_REQUIRED",
       );
     }
 
@@ -330,9 +412,13 @@ export async function placeOrder(
     }
 
     // Separate ₹2,000 high-value escalation check
+    const highValueAuthorized = input.requireStoredApproval
+      ? Boolean(conf.highValueApprovedAt)
+      : Boolean(input.highValueConfirmed);
+
     if (
       (conf.requiresHighValueConfirm || totalPaise > HIGH_VALUE_THRESHOLD_PAISE) &&
-      !input.highValueConfirmed
+      !highValueAuthorized
     ) {
       throw new AppError(
         `Order total (${formatRupees(totalPaise)}) exceeds ₹2,000. Explicit additional confirmation (highValueConfirmed: true) is required.`,

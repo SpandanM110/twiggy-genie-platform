@@ -3,6 +3,9 @@ export { getOrCreateActiveCart, viewCart, addToCart, updateCartItem, clearCart }
 export type { CartView } from "./cart";
 export {
   computeSimulatedStatus,
+  isExplicitConfirmationMessage,
+  isExplicitHighValueApproval,
+  approveOrderConfirmation,
   previewOrder,
   placeOrder,
   listOrders,

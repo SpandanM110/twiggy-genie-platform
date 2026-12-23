@@ -238,6 +238,8 @@ export const orderConfirmations = pgTable(
     requiresHighValueConfirm: boolean("requires_high_value_confirm").notNull().default(false),
     deliveryAddress: text("delivery_address").notNull().default(""),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    highValueApprovedAt: timestamp("high_value_approved_at", { withTimezone: true }),
     usedAt: timestamp("used_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -265,6 +267,16 @@ export const authTokens = pgTable(
     uniqueIndex("auth_tokens_hash_idx").on(table.tokenHash),
     index("auth_tokens_user_idx").on(table.userId),
   ],
+);
+
+export const evalRateLimits = pgTable(
+  "eval_rate_limits",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    clientKey: text("client_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("eval_rate_limits_key_created_idx").on(table.clientKey, table.createdAt)],
 );
 
 export const conversations = pgTable(

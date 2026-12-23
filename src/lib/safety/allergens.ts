@@ -106,9 +106,10 @@ export function checkAllergenSafety(
 
   if (dishAllergensNormalized === null) {
     return {
-      allowed: true,
+      allowed: false,
       conflictingAllergens: [],
-      warning: `Allergen metadata is missing for "${dish.name}". Please proceed with caution. ${CROSS_CONTACT_DISCLAIMER}`,
+      reason: `Allergen metadata is missing or unverified for "${dish.name}". Because you have declared allergen restrictions (${expandedUser.join(", ")}), this dish cannot be added automatically. Please choose a dish with verified allergen information. ${CROSS_CONTACT_DISCLAIMER}`,
+      warning: `Allergen metadata is missing for "${dish.name}". ${CROSS_CONTACT_DISCLAIMER}`,
     };
   }
 

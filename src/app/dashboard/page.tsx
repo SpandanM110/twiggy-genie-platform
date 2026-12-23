@@ -39,7 +39,7 @@ interface ChatMessage {
 }
 
 function renderSimpleMarkdown(text: string): React.ReactNode {
-  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
   return tokens.map((tok, idx) => {
     if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
       return (
@@ -53,6 +53,13 @@ function renderSimpleMarkdown(text: string): React.ReactNode {
         <code key={idx} className="rounded bg-black/5 px-1 py-0.5 font-mono text-[12px]">
           {tok.slice(1, -1)}
         </code>
+      );
+    }
+    if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
+      return (
+        <em key={idx} className="italic">
+          {tok.slice(1, -1)}
+        </em>
       );
     }
     return <span key={idx}>{tok}</span>;

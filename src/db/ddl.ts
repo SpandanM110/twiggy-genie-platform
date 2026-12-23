@@ -147,9 +147,13 @@ CREATE TABLE IF NOT EXISTS order_confirmations (
   requires_high_value_confirm boolean NOT NULL DEFAULT false,
   delivery_address text NOT NULL DEFAULT '',
   expires_at timestamptz NOT NULL,
+  approved_at timestamptz,
+  high_value_approved_at timestamptz,
   used_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE order_confirmations ADD COLUMN IF NOT EXISTS approved_at timestamptz;
+ALTER TABLE order_confirmations ADD COLUMN IF NOT EXISTS high_value_approved_at timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS order_confirmations_conf_id_idx ON order_confirmations (confirmation_id);
 CREATE INDEX IF NOT EXISTS order_confirmations_user_idx ON order_confirmations (user_id);
 CREATE INDEX IF NOT EXISTS order_confirmations_cart_idx ON order_confirmations (cart_id);
@@ -165,6 +169,13 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS auth_tokens_hash_idx ON auth_tokens (token_hash);
 CREATE INDEX IF NOT EXISTS auth_tokens_user_idx ON auth_tokens (user_id);
+
+CREATE TABLE IF NOT EXISTS eval_rate_limits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_key text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS eval_rate_limits_key_created_idx ON eval_rate_limits (client_key, created_at);
 
 CREATE TABLE IF NOT EXISTS conversations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

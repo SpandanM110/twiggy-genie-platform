@@ -8,10 +8,12 @@ import { setDatabaseForTesting } from "@/db";
 import { seedDatasetIntoDb } from "@/db/seed-core";
 import {
   buildAuthenticatedUser,
+  checkEvalRateLimit,
   createEvalUserAndToken,
   resolveUserByBearerToken,
   revokeAuthToken,
 } from "@/lib/auth";
+import { executeGenieTool } from "@/lib/agent/tools";
 import {
   addToCart,
   cancelOrder,
@@ -272,5 +274,56 @@ describe("Integration & Security: Commerce, Confirmation Protocol, MCP & Eval", 
     const payload = JSON.parse(callJson.result.content[0].text);
     expect(payload.restaurant.id).toBe("R001");
     expect(payload.dishes.length).toBe(25);
+  });
+
+  it("blocks same-turn preview_order -> place_order in Genie & enforces DB-backed approval and rate limit", async () => {
+    const evalU = await createEvalUserAndToken({ diet: "veg", allergens: [], city: "Bengaluru" });
+    const user = (await buildAuthenticatedUser(evalU.userId))!;
+    await addToCart(user, { dishId: "D0001", quantity: 1 });
+
+    const prev = await executeGenieTool("preview_order", {}, user);
+    expect(prev.ok).toBe(true);
+    expect(prev.stopLoopAfterPreview).toBe(true);
+    const confirmationId = (prev.data as { confirmationId: string }).confirmationId;
+
+    // 1. Same-turn place_order blocked
+    const sameTurn = await executeGenieTool(
+      "place_order",
+      { confirmationId },
+      user,
+      { previewedThisTurn: true, explicitConfirmThisTurn: true },
+    );
+    expect(sameTurn.ok).toBe(false);
+    expect((sameTurn.data as { code: string }).code).toBe("SAME_TURN_CONFIRMATION_BLOCKED");
+
+    // 2. Ambiguous next turn blocked
+    const ambiguous = await executeGenieTool(
+      "place_order",
+      { confirmationId },
+      user,
+      { previewedThisTurn: false, explicitConfirmThisTurn: false },
+    );
+    expect(ambiguous.ok).toBe(false);
+    expect((ambiguous.data as { code: string }).code).toBe("USER_APPROVAL_REQUIRED");
+
+    // 3. Direct placeOrder with requireStoredApproval rejects unapproved confirmation
+    await expect(
+      placeOrder(user, { confirmationId, requireStoredApproval: true }),
+    ).rejects.toThrow(/explicitly approved/i);
+
+    // 4. Subsequent explicit user turn approves and places order cleanly
+    const approved = await executeGenieTool(
+      "place_order",
+      { confirmationId },
+      user,
+      { previewedThisTurn: false, explicitConfirmThisTurn: true },
+    );
+    expect(approved.ok).toBe(true);
+
+    // 5. DB-backed distributed rate limiter enforces limit across calls
+    const ip = "203.0.113.42";
+    expect(await checkEvalRateLimit(ip, 2, 60_000)).toBe(true);
+    expect(await checkEvalRateLimit(ip, 2, 60_000)).toBe(true);
+    expect(await checkEvalRateLimit(ip, 2, 60_000)).toBe(false);
   });
 });

@@ -28,7 +28,7 @@ export async function POST(request: Request) {
       request.headers.get("x-real-ip") ??
       "local";
 
-    if (!checkEvalRateLimit(ip, 60, 60_000)) {
+    if (!(await checkEvalRateLimit(ip, 60, 60_000))) {
       throw new AppError("Rate limit exceeded for evaluation tokens.", 429, "RATE_LIMITED");
     }
 

@@ -162,7 +162,12 @@ export async function executeGenieTool(
   toolName: string,
   rawArgs: unknown,
   user: AuthenticatedUser,
-): Promise<{ ok: boolean; data: unknown; cartChanged?: boolean }> {
+  options?: {
+    previewedThisTurn?: boolean;
+    explicitConfirmThisTurn?: boolean;
+    explicitHighValueThisTurn?: boolean;
+  },
+): Promise<{ ok: boolean; data: unknown; cartChanged?: boolean; stopLoopAfterPreview?: boolean }> {
   try {
     switch (toolName) {
       case "search_restaurants": {
@@ -186,11 +191,39 @@ export async function executeGenieTool(
       }
       case "preview_order": {
         const data = await previewOrder(user);
-        return { ok: true, data };
+        return { ok: true, data, stopLoopAfterPreview: true };
       }
       case "place_order": {
+        if (options?.previewedThisTurn) {
+          return {
+            ok: false,
+            data: {
+              error:
+                "Order placement cannot occur in the same turn as preview_order. Present the summary and wait for explicit user approval in the next message.",
+              code: "SAME_TURN_CONFIRMATION_BLOCKED",
+            },
+          };
+        }
+        if (!options?.explicitConfirmThisTurn) {
+          return {
+            ok: false,
+            data: {
+              error:
+                "Explicit user approval is required before calling place_order (ambiguous phrases like 'looks good' or 'maybe' do not authorize placement).",
+              code: "USER_APPROVAL_REQUIRED",
+            },
+          };
+        }
         const args = placeOrderInputSchema.parse(rawArgs ?? {});
-        const data = await placeOrder(user, args);
+        const { approveOrderConfirmation } = await import("@/lib/commerce");
+        await approveOrderConfirmation(user, args.confirmationId, {
+          approveHighValue: Boolean(options?.explicitHighValueThisTurn),
+        });
+        const data = await placeOrder(user, {
+          confirmationId: args.confirmationId,
+          highValueConfirmed: Boolean(options?.explicitHighValueThisTurn),
+          requireStoredApproval: true,
+        });
         return { ok: true, data, cartChanged: true };
       }
       case "track_order": {

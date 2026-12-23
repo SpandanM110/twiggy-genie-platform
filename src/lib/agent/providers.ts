@@ -200,3 +200,165 @@ export async function completeWithFallback(
 
   throw lastError ?? new ProviderUnavailableError("All AI providers failed.");
 }
+
+interface StreamToolCallAccumulator {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+/**
+ * Streams chat completion responses token-by-token via OpenAI-compatible SSE (`stream: true`).
+ * Accumulates incremental tool call deltas and falls back from Groq to FreeAI only if a
+ * provider-level error occurs before any visible text token is emitted.
+ */
+export async function streamWithFallback(
+  messages: ProviderMessage[],
+  tools: OpenAiToolDefinition[],
+  onTextDelta: (delta: string) => void,
+): Promise<ProviderCompletionResult> {
+  const providers = getConfiguredProviders();
+  if (providers.length === 0) {
+    throw new ProviderUnavailableError(
+      "No AI provider API keys configured. Set GROQ_API_KEY and/or FREEAI_API_KEY.",
+    );
+  }
+
+  let lastError: unknown;
+  for (let i = 0; i < providers.length; i++) {
+    const cfg = providers[i];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35_000);
+    let emittedText = false;
+
+    try {
+      const response = await fetch(`${cfg.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: cfg.model,
+          messages,
+          tools,
+          tool_choice: "auto",
+          temperature: 0.2,
+          stream: true,
+        }),
+        signal: controller.signal,
+      });
+
+      if (!response.ok || !response.body) {
+        const errorText = await response.text().catch(() => "");
+        if (isRetryableProviderStatus(response.status)) {
+          throw new ProviderUnavailableError(
+            `Provider ${cfg.name} temporarily unavailable (HTTP ${response.status}): ${errorText.slice(0, 200)}`,
+            response.status,
+          );
+        }
+        throw new Error(
+          `Provider ${cfg.name} request error (HTTP ${response.status}): ${errorText.slice(0, 200)}`,
+        );
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let content = "";
+      const toolAccum = new Map<number, StreamToolCallAccumulator>();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === "[DONE]") continue;
+
+          let chunk: {
+            choices?: Array<{
+              delta?: {
+                content?: string | null;
+                tool_calls?: Array<{
+                  index?: number;
+                  id?: string;
+                  function?: { name?: string; arguments?: string };
+                }>;
+              };
+            }>;
+          };
+          try {
+            chunk = JSON.parse(payload);
+          } catch {
+            continue;
+          }
+
+          const delta = chunk.choices?.[0]?.delta;
+          if (!delta) continue;
+
+          if (delta.content) {
+            emittedText = true;
+            content += delta.content;
+            onTextDelta(delta.content);
+          }
+
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              const existing = toolAccum.get(idx) ?? { id: "", name: "", arguments: "" };
+              if (tc.id) existing.id = tc.id;
+              if (tc.function?.name) existing.name += tc.function.name;
+              if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+              toolAccum.set(idx, existing);
+            }
+          }
+        }
+      }
+
+      const toolCalls = Array.from(toolAccum.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([, tc], idx) => ({
+          id: tc.id || `call_${idx}`,
+          type: "function" as const,
+          function: {
+            name: tc.name,
+            arguments: tc.arguments || "{}",
+          },
+        }))
+        .filter((tc) => tc.function.name.length > 0);
+
+      return {
+        provider: cfg.name,
+        model: cfg.model,
+        fallbackUsed: i > 0,
+        message: {
+          role: "assistant",
+          content: content || null,
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        },
+      };
+    } catch (err) {
+      lastError = err;
+      const shouldFallback =
+        !emittedText &&
+        i < providers.length - 1 &&
+        (err instanceof ProviderUnavailableError ||
+          (err instanceof Error && (err.name === "AbortError" || err.name === "TypeError")));
+      if (shouldFallback) {
+        console.warn(`[Genie] Streaming fallback from ${cfg.name} to ${providers[i + 1].name}: ${err instanceof Error ? err.message : String(err)}`);
+        continue;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  throw lastError ?? new ProviderUnavailableError("All AI providers failed.");
+}

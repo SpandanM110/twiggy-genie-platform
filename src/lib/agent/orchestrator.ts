@@ -1,8 +1,14 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { AuthenticatedUser } from "@/lib/auth";
-import { searchRestaurants, viewCart } from "@/lib/commerce";
-import { completeWithFallback, getConfiguredProviders, type ProviderMessage } from "./providers";
+import {
+  isExplicitConfirmationMessage,
+  isExplicitHighValueApproval,
+  searchRestaurants,
+  viewCart,
+} from "@/lib/commerce";
+import { formatRupees } from "@/lib/contracts";
+import { streamWithFallback, getConfiguredProviders, type ProviderMessage } from "./providers";
 import { buildGenieSystemPrompt } from "./system-prompt";
 import { executeGenieTool, GENIE_TOOLS } from "./tools";
 
@@ -190,10 +196,21 @@ export async function runGenieTurn(options: {
   let usedProvider: string | undefined;
   let usedModel: string | undefined;
   let fallbackUsed = false;
+  let previewedThisTurn = false;
+  const explicitConfirmThisTurn = isExplicitConfirmationMessage(message);
+  const explicitHighValueThisTurn = isExplicitHighValueApproval(message);
 
   try {
     for (let step = 0; step < 6; step++) {
-      const completion = await completeWithFallback(providerMessages, GENIE_TOOLS);
+      let stepText = "";
+      const completion = await streamWithFallback(
+        providerMessages,
+        GENIE_TOOLS,
+        (delta) => {
+          stepText += delta;
+          emit({ type: "text", delta });
+        },
+      );
       usedProvider = completion.provider;
       usedModel = completion.model;
       fallbackUsed = fallbackUsed || completion.fallbackUsed;
@@ -210,8 +227,10 @@ export async function runGenieTurn(options: {
       const toolCalls = assistantMsg.tool_calls ?? [];
 
       if (toolCalls.length === 0) {
-        finalText = assistantMsg.content ?? "I'm ready to help with your Twiggy order.";
-        emit({ type: "text", delta: finalText });
+        finalText = stepText || assistantMsg.content || "I'm ready to help with your Twiggy order.";
+        if (!stepText) {
+          emit({ type: "text", delta: finalText });
+        }
         break;
       }
 
@@ -222,6 +241,7 @@ export async function runGenieTurn(options: {
       });
 
       let cartDirty = false;
+      let stoppedForPreview: Record<string, unknown> | null = null;
       for (const tc of toolCalls) {
         let parsedArgs: Record<string, unknown> = {};
         try {
@@ -231,7 +251,11 @@ export async function runGenieTurn(options: {
         }
 
         emit({ type: "tool_start", tool: tc.function.name, args: parsedArgs });
-        const result = await executeGenieTool(tc.function.name, parsedArgs, user);
+        const result = await executeGenieTool(tc.function.name, parsedArgs, user, {
+          previewedThisTurn,
+          explicitConfirmThisTurn,
+          explicitHighValueThisTurn,
+        });
         toolLog.push({ tool: tc.function.name, ok: result.ok, args: parsedArgs });
         emit({
           type: "tool_result",
@@ -242,6 +266,10 @@ export async function runGenieTurn(options: {
 
         if (result.cartChanged) {
           cartDirty = true;
+        }
+        if (result.stopLoopAfterPreview && result.ok && result.data && typeof result.data === "object") {
+          previewedThisTurn = true;
+          stoppedForPreview = result.data as Record<string, unknown>;
         }
 
         providerMessages.push({
@@ -255,6 +283,28 @@ export async function runGenieTurn(options: {
       if (cartDirty) {
         const latestCart = await viewCart(user);
         emit({ type: "cart_update", cart: latestCart });
+      }
+
+      // P0 SECURITY: Immediately stop the tool loop after preview_order so the LLM can NEVER
+      // call place_order in the same user turn without seeing explicit user approval next turn.
+      if (stoppedForPreview) {
+        const hv = Boolean(stoppedForPreview.requiresHighValueConfirm);
+        const total =
+          typeof stoppedForPreview.totalPaise === "number"
+            ? formatRupees(stoppedForPreview.totalPaise)
+            : String(stoppedForPreview.totalFormatted ?? "");
+        const summary = [
+          `**Order Preview Ready** (${stoppedForPreview.confirmationId})`,
+          `- Subtotal: ${stoppedForPreview.subtotalFormatted} · Delivery: ${stoppedForPreview.deliveryFeeFormatted} · **Total: ${total}**`,
+          `- ETA: ~${stoppedForPreview.etaMinutes} min`,
+          "",
+          hv
+            ? "This order exceeds **₹2,000**. Please reply with an explicit high-value confirmation (e.g., *Yes, I explicitly confirm placing this high-value order*) or use the Live Cart confirmation checkbox."
+            : "Please reply **Yes, place my order** (or use the Live Cart button) to authorize placement.",
+        ].join("\n");
+        finalText = stepText ? `${stepText}\n\n${summary}` : summary;
+        emit({ type: "text", delta: stepText ? `\n\n${summary}` : summary });
+        break;
       }
     }
 
