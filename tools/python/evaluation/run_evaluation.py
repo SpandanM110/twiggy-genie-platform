@@ -15,12 +15,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-DEFAULT_DATASET_DIR = (
-    pathlib.Path(__file__).resolve().parents[4]
-    / "twiggy-genie-data"
-    / "extracted"
-    / "twiggy_genie_v1"
-)
+DEFAULT_DATASET_DIR = pathlib.Path(__file__).resolve().parents[3] / "data" / "twiggy_genie_v1"
 
 
 def http_json(

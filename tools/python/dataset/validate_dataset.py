@@ -6,12 +6,7 @@ import json
 import pathlib
 import sys
 
-DEFAULT_DATASET_DIR = (
-    pathlib.Path(__file__).resolve().parents[4]
-    / "twiggy-genie-data"
-    / "extracted"
-    / "twiggy_genie_v1"
-)
+DEFAULT_DATASET_DIR = pathlib.Path(__file__).resolve().parents[3] / "data" / "twiggy_genie_v1"
 
 VALID_VEG_TYPES = {"veg", "egg", "nonveg"}
 
