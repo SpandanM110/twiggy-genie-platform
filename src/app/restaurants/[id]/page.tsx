@@ -51,6 +51,7 @@ export default function RestaurantMenuPage() {
   const [loading, setLoading] = useState(true);
   const [addingId, setAddingId] = useState<string | null>(null);
   const [addedId, setAddedId] = useState<string | null>(null);
+  const [dishErrors, setDishErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,6 +85,11 @@ export default function RestaurantMenuPage() {
     }
     setAddingId(dishId);
     setError(null);
+    setDishErrors((prev) => {
+      const next = { ...prev };
+      delete next[dishId];
+      return next;
+    });
     try {
       const res = await fetch("/api/cart/items", {
         method: "POST",
@@ -92,13 +98,17 @@ export default function RestaurantMenuPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || "Could not add dish to cart");
+        const msg = data.error || "Could not add dish to cart";
+        setError(msg);
+        setDishErrors((prev) => ({ ...prev, [dishId]: msg }));
         return;
       }
       setAddedId(dishId);
       setTimeout(() => setAddedId(null), 1600);
     } catch {
-      setError("Network error while adding to cart");
+      const msg = "Network error while adding to cart";
+      setError(msg);
+      setDishErrors((prev) => ({ ...prev, [dishId]: msg }));
     } finally {
       setAddingId(null);
     }
@@ -223,6 +233,11 @@ export default function RestaurantMenuPage() {
 
                     {!d.safeForUser && d.safetyReasons.length > 0 && (
                       <p className="mt-2 text-[11px] text-red-700">{d.safetyReasons[0]}</p>
+                    )}
+                    {dishErrors[d.id] && (
+                      <p className="mt-2 rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-700">
+                        Blocked: {dishErrors[d.id]}
+                      </p>
                     )}
                   </div>
 

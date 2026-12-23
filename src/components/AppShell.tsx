@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -22,15 +23,36 @@ const NAV_ITEMS = [
   { href: "/mcp-guide", label: "MCP", icon: Plug },
 ];
 
+type NavUser = { name: string; city: string; diet: string; allergens: string[] };
+
 export function AppShell({
   children,
-  user,
+  user: userProp,
 }: {
   children: React.ReactNode;
-  user?: { name: string; city: string; diet: string; allergens: string[] } | null;
+  user?: NavUser | null;
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [fetchedUser, setFetchedUser] = useState<NavUser | null | undefined>(undefined);
+
+  useEffect(() => {
+    if (userProp !== undefined) return;
+    let active = true;
+    fetch("/api/profile")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active) setFetchedUser(d?.user ?? null);
+      })
+      .catch(() => {
+        if (active) setFetchedUser(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [userProp]);
+
+  const user = userProp !== undefined ? userProp : fetchedUser;
 
   async function handleLogout() {
     await fetch("/api/auth/logout", { method: "POST" });

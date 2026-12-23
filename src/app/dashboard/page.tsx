@@ -38,6 +38,27 @@ interface ChatMessage {
   fallbackUsed?: boolean;
 }
 
+function renderSimpleMarkdown(text: string): React.ReactNode {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, idx) => {
+    if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold">
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+      return (
+        <code key={idx} className="rounded bg-black/5 px-1 py-0.5 font-mono text-[12px]">
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={idx}>{tok}</span>;
+  });
+}
+
 const SUGGESTIONS = [
   "Find spicy veg options under ₹300",
   "Show me top rated restaurants in my city",
@@ -299,7 +320,7 @@ export default function DashboardPage() {
                   )}
 
                   <div className="whitespace-pre-wrap">
-                    {msg.content || (sending ? "Thinking…" : "")}
+                    {msg.content ? renderSimpleMarkdown(msg.content) : sending ? "Thinking…" : ""}
                   </div>
 
                   {msg.provider && (

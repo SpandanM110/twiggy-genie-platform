@@ -6,6 +6,73 @@ import { completeWithFallback, getConfiguredProviders, type ProviderMessage } fr
 import { buildGenieSystemPrompt } from "./system-prompt";
 import { executeGenieTool, GENIE_TOOLS } from "./tools";
 
+function compactToolResultForLlm(toolName: string, data: unknown): string {
+  if (!data || typeof data !== "object") return JSON.stringify(data);
+  const obj = data as Record<string, unknown>;
+
+  if (toolName === "search_restaurants" && Array.isArray(obj.restaurants)) {
+    const compact = obj.restaurants.slice(0, 8).map((r) => {
+      const rest = r as Record<string, unknown>;
+      return {
+        id: rest.id,
+        name: rest.name,
+        city: rest.city,
+        cuisine: rest.cuisine,
+        rating: rest.rating,
+        isOpen: rest.isOpen,
+        etaMin: rest.etaMinutes,
+        minPriceRs: rest.minPriceRupees,
+        matches: rest.matchingDishCount,
+      };
+    });
+    return JSON.stringify({ count: obj.count, restaurants: compact });
+  }
+
+  if (toolName === "get_menu" && Array.isArray(obj.dishes)) {
+    const restaurant = obj.restaurant as Record<string, unknown> | undefined;
+    const safeDishes = (obj.dishes as Array<Record<string, unknown>>).filter(
+      (d) => d.safeForUser !== false,
+    );
+    const sample = (safeDishes.length > 0 ? safeDishes : (obj.dishes as Array<Record<string, unknown>>))
+      .slice(0, 12)
+      .map((d) => ({
+        id: d.id,
+        name: d.name,
+        rs: d.priceRupees,
+        veg: d.vegType,
+        jain: d.jainFriendly,
+        spice: d.spiceLevel,
+        etaMin: d.etaMinutes,
+        allergens: d.allergens,
+        safe: d.safeForUser,
+      }));
+    return JSON.stringify({
+      restaurant: restaurant
+        ? { id: restaurant.id, name: restaurant.name, city: restaurant.city, isOpen: restaurant.isOpen }
+        : undefined,
+      totalDishes: obj.count,
+      safeDishes: safeDishes.length,
+      dishes: sample,
+    });
+  }
+
+  return JSON.stringify(data);
+}
+
+function sanitizePublicErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : "Genie encountered an unexpected error.";
+  if (/TPM|413|request too large/i.test(raw)) {
+    return "The AI provider briefly hit a request-size limit while checking multiple menus. Please try narrowing your query (e.g., ask for a specific restaurant or city).";
+  }
+  if (/429|rate limit/i.test(raw)) {
+    return "The AI provider is temporarily rate-limited. Please try again in a few seconds.";
+  }
+  if (/HTTP\s+\d{3}|\{.*"error"/i.test(raw)) {
+    return "Genie had trouble reaching the AI provider just now. Please try again in a moment.";
+  }
+  return raw;
+}
+
 export type GenieStreamEvent =
   | { type: "meta"; conversationId: string; provider?: string; model?: string; fallbackUsed?: boolean }
   | { type: "tool_start"; tool: string; args: Record<string, unknown> }
@@ -181,7 +248,7 @@ export async function runGenieTurn(options: {
           role: "tool",
           tool_call_id: tc.id,
           name: tc.function.name,
-          content: JSON.stringify(result.data),
+          content: compactToolResultForLlm(tc.function.name, result.data),
         });
       }
 
@@ -208,8 +275,8 @@ export async function runGenieTurn(options: {
       },
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Genie encountered an unexpected error.";
-    emit({ type: "error", message: msg });
+    console.error("[Genie] Turn failed:", err);
+    emit({ type: "error", message: sanitizePublicErrorMessage(err) });
   } finally {
     await db
       .update(schema.conversations)

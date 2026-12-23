@@ -95,16 +95,18 @@ export default function ProfilePage() {
           >
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="block text-sm font-medium text-slate-700">Name</label>
+                <label htmlFor="profile-name" className="block text-sm font-medium text-slate-700">Name</label>
                 <input
+                  id="profile-name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700">City</label>
+                <label htmlFor="profile-city" className="block text-sm font-medium text-slate-700">City</label>
                 <select
+                  id="profile-city"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
@@ -164,10 +166,11 @@ export default function ProfilePage() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-slate-700">
+              <label htmlFor="profile-budget" className="block text-sm font-medium text-slate-700">
                 Preferred Budget (₹)
               </label>
               <input
+                id="profile-budget"
                 type="number"
                 min={50}
                 value={budget}

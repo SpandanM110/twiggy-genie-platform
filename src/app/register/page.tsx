@@ -54,7 +54,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
+    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
       <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
         <Link href="/" className="mb-5 flex items-center justify-center gap-2 font-bold text-slate-900">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-600 text-white">
@@ -79,8 +79,9 @@ export default function RegisterPage() {
         <form onSubmit={onSubmit} className="mt-6 space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-slate-700">Name</label>
+              <label htmlFor="reg-name" className="block text-sm font-medium text-slate-700">Name</label>
               <input
+                id="reg-name"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -89,8 +90,9 @@ export default function RegisterPage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700">City</label>
+              <label htmlFor="reg-city" className="block text-sm font-medium text-slate-700">City</label>
               <select
+                id="reg-city"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
                 className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-orange-500 bg-white"
@@ -105,8 +107,9 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-slate-700">Email</label>
+            <label htmlFor="reg-email" className="block text-sm font-medium text-slate-700">Email</label>
             <input
+              id="reg-email"
               type="email"
               required
               value={email}
@@ -118,8 +121,9 @@ export default function RegisterPage() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-slate-700">Password</label>
+              <label htmlFor="reg-password" className="block text-sm font-medium text-slate-700">Password</label>
               <input
+                id="reg-password"
                 type="password"
                 required
                 minLength={8}
@@ -130,8 +134,9 @@ export default function RegisterPage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-slate-700">Default Budget (₹)</label>
+              <label htmlFor="reg-budget" className="block text-sm font-medium text-slate-700">Default Budget (₹)</label>
               <input
+                id="reg-budget"
                 type="number"
                 min={50}
                 value={budget}
@@ -203,6 +208,6 @@ export default function RegisterPage() {
           </Link>
         </p>
       </div>
-    </div>
+    </main>
   );
 }

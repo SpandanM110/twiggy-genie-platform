@@ -72,7 +72,7 @@ export function getConfiguredProviders(): ProviderConfig[] {
 }
 
 function isRetryableProviderStatus(status: number): boolean {
-  return status === 429 || status === 408 || status >= 500;
+  return status === 429 || status === 413 || status === 408 || status >= 500;
 }
 
 async function callOpenAiCompatibleProvider(
