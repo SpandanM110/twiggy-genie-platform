@@ -1,0 +1,220 @@
+import { asc, eq } from "drizzle-orm";
+import { getDb, schema } from "@/db";
+import type { AuthenticatedUser } from "@/lib/auth";
+import { searchRestaurants, viewCart } from "@/lib/commerce";
+import { completeWithFallback, getConfiguredProviders, type ProviderMessage } from "./providers";
+import { buildGenieSystemPrompt } from "./system-prompt";
+import { executeGenieTool, GENIE_TOOLS } from "./tools";
+
+export type GenieStreamEvent =
+  | { type: "meta"; conversationId: string; provider?: string; model?: string; fallbackUsed?: boolean }
+  | { type: "tool_start"; tool: string; args: Record<string, unknown> }
+  | { type: "tool_result"; tool: string; ok: boolean; data: unknown }
+  | { type: "cart_update"; cart: unknown }
+  | { type: "text"; delta: string }
+  | { type: "error"; message: string }
+  | { type: "done"; conversationId: string };
+
+export async function getOrCreateConversation(userId: string, conversationId?: string | null) {
+  const db = await getDb();
+  if (conversationId) {
+    const [existing] = await db
+      .select()
+      .from(schema.conversations)
+      .where(eq(schema.conversations.id, conversationId))
+      .limit(1);
+    if (existing && existing.userId === userId) {
+      return existing;
+    }
+  }
+
+  const [created] = await db
+    .insert(schema.conversations)
+    .values({ userId, title: "Genie Order Session" })
+    .returning();
+  return created;
+}
+
+export async function getConversationMessages(userId: string, conversationId: string) {
+  const db = await getDb();
+  const [conv] = await db
+    .select()
+    .from(schema.conversations)
+    .where(eq(schema.conversations.id, conversationId))
+    .limit(1);
+  if (!conv || conv.userId !== userId) return [];
+
+  return db
+    .select()
+    .from(schema.conversationMessages)
+    .where(eq(schema.conversationMessages.conversationId, conversationId))
+    .orderBy(asc(schema.conversationMessages.createdAt));
+}
+
+export async function runGenieTurn(options: {
+  user: AuthenticatedUser;
+  message: string;
+  conversationId?: string | null;
+  emit: (event: GenieStreamEvent) => void;
+}): Promise<void> {
+  const { user, message, emit } = options;
+  const db = await getDb();
+  const conversation = await getOrCreateConversation(user.id, options.conversationId);
+
+  emit({ type: "meta", conversationId: conversation.id });
+
+  // Persist user message
+  await db.insert(schema.conversationMessages).values({
+    conversationId: conversation.id,
+    role: "user",
+    content: message,
+  });
+
+  // Load recent history for multi-turn context
+  const historyRows = await db
+    .select()
+    .from(schema.conversationMessages)
+    .where(eq(schema.conversationMessages.conversationId, conversation.id))
+    .orderBy(asc(schema.conversationMessages.createdAt));
+
+  const providerMessages: ProviderMessage[] = [
+    { role: "system", content: buildGenieSystemPrompt(user) },
+    ...historyRows
+      .filter((r) => r.role === "user" || r.role === "assistant")
+      .slice(-16)
+      .map((r) => ({ role: r.role as "user" | "assistant", content: r.content })),
+  ];
+
+  // If no LLM API keys are configured, perform a real DB-backed discovery fallback so the UI stays useful & honest
+  if (getConfiguredProviders().length === 0) {
+    emit({ type: "tool_start", tool: "search_restaurants", args: { city: user.city, diet: user.diet, limit: 5 } });
+    const searchRes = await searchRestaurants({ city: user.city, diet: user.diet, limit: 5 }, user);
+    emit({ type: "tool_result", tool: "search_restaurants", ok: true, data: searchRes });
+
+    const lines = searchRes.restaurants
+      .slice(0, 5)
+      .map(
+        (r) =>
+          `- **${r.name}** (\`${r.id}\`) · ${r.cuisine} · ⭐ ${r.rating} · ~${r.etaMinutes} min · from ₹${r.minPriceRupees}`,
+      )
+      .join("\n");
+
+    const assistantText = [
+      `No live LLM key is configured yet (\`GROQ_API_KEY\` / \`FREEAI_API_KEY\`), so I ran a direct backend search for **${user.diet}** options in **${user.city}** (excluding: ${user.allergens.join(", ") || "none"}):`,
+      "",
+      lines || "No matching open restaurants found.",
+      "",
+      "You can browse menus directly from **Restaurants**, add items to your cart, preview, and place orders—all backed by the exact same database and MCP tools.",
+    ].join("\n");
+
+    emit({ type: "text", delta: assistantText });
+    await db.insert(schema.conversationMessages).values({
+      conversationId: conversation.id,
+      role: "assistant",
+      content: assistantText,
+      toolMetadata: { mode: "no_llm_key_db_fallback", tool: "search_restaurants" },
+    });
+    emit({ type: "done", conversationId: conversation.id });
+    return;
+  }
+
+  const toolLog: Array<{ tool: string; ok: boolean; args: unknown }> = [];
+  let finalText = "";
+  let usedProvider: string | undefined;
+  let usedModel: string | undefined;
+  let fallbackUsed = false;
+
+  try {
+    for (let step = 0; step < 6; step++) {
+      const completion = await completeWithFallback(providerMessages, GENIE_TOOLS);
+      usedProvider = completion.provider;
+      usedModel = completion.model;
+      fallbackUsed = fallbackUsed || completion.fallbackUsed;
+
+      emit({
+        type: "meta",
+        conversationId: conversation.id,
+        provider: usedProvider,
+        model: usedModel,
+        fallbackUsed,
+      });
+
+      const assistantMsg = completion.message;
+      const toolCalls = assistantMsg.tool_calls ?? [];
+
+      if (toolCalls.length === 0) {
+        finalText = assistantMsg.content ?? "I'm ready to help with your Twiggy order.";
+        emit({ type: "text", delta: finalText });
+        break;
+      }
+
+      providerMessages.push({
+        role: "assistant",
+        content: assistantMsg.content,
+        tool_calls: toolCalls,
+      });
+
+      let cartDirty = false;
+      for (const tc of toolCalls) {
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>;
+        } catch {
+          parsedArgs = {};
+        }
+
+        emit({ type: "tool_start", tool: tc.function.name, args: parsedArgs });
+        const result = await executeGenieTool(tc.function.name, parsedArgs, user);
+        toolLog.push({ tool: tc.function.name, ok: result.ok, args: parsedArgs });
+        emit({
+          type: "tool_result",
+          tool: tc.function.name,
+          ok: result.ok,
+          data: result.data,
+        });
+
+        if (result.cartChanged) {
+          cartDirty = true;
+        }
+
+        providerMessages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          name: tc.function.name,
+          content: JSON.stringify(result.data),
+        });
+      }
+
+      if (cartDirty) {
+        const latestCart = await viewCart(user);
+        emit({ type: "cart_update", cart: latestCart });
+      }
+    }
+
+    if (!finalText) {
+      finalText = "I completed the requested tool checks. Please check your cart or tell me what you'd like to do next.";
+      emit({ type: "text", delta: finalText });
+    }
+
+    await db.insert(schema.conversationMessages).values({
+      conversationId: conversation.id,
+      role: "assistant",
+      content: finalText,
+      toolMetadata: {
+        provider: usedProvider,
+        model: usedModel,
+        fallbackUsed,
+        tools: toolLog,
+      },
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Genie encountered an unexpected error.";
+    emit({ type: "error", message: msg });
+  } finally {
+    await db
+      .update(schema.conversations)
+      .set({ updatedAt: new Date() })
+      .where(eq(schema.conversations.id, conversation.id));
+    emit({ type: "done", conversationId: conversation.id });
+  }
+}
