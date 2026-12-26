@@ -50,6 +50,12 @@
   - **₹2,000 High-Value Escalation Gate:** Orders exceeding ₹2,000 require a separate explicit high-value approval (`highValueConfirmed: true` in UI/REST/MCP or explicit high-value message in Genie).
 - **Distributed Rate Limiting:** PostgreSQL-backed sliding-window limiter (`eval_rate_limits` table) for `/api/eval/token` safe across Vercel serverless instances.
 
+### Bonus Features (All Live on Production)
+- **Interactive Restaurant Map (`/restaurants`):** Zero-API-key **Leaflet + OpenStreetMap** map with a **`List | Map`** toggle, color-coded pins (orange = open, gray = closed), auto-fitting bounds on every filter change, and interactive popups (rating, ETA, starting price, `View Menu →`).
+- **Live Simulated Delivery Route Map (`/orders/[id]`):** Curved route polyline between restaurant `lat`/`lng` and delivery location with `🍳` pickup, `🏠` drop-off, and a `🛵` rider marker + progress `%` badge driven deterministically by persisted UTC timestamps.
+- **Interactive In-Browser MCP Playground (`/mcp-guide`):** Mint an eval bearer token, list all 8 tools, and run quick calls (`search_restaurants`, `get_menu('R001')`, `add_to_cart('D0001')`, `view_cart`, `preview_order`) or custom JSON arguments directly in the browser with live HTTP status, latency (`ms`), and formatted JSON output.
+- **Interactive Inline Genie Cards (`/dashboard`):** Rich actionable cards rendered directly inside chat for `search_restaurants` (`Explore Menu` button), `get_menu` (`Quick Menu` rows with direct `+ Add` to cart & inline HTTP 422 safety blocks), and `preview_order` (`Authorize Order Placement` card with ₹2,000 checkbox).
+
 ---
 
 ## Architecture
@@ -120,6 +126,7 @@ Use the returned token in MCP Inspector, Claude Desktop, Cursor, or any Streamab
 |---|---|
 | Frontend & Backend | Next.js 15 (App Router) + React 19 + TypeScript |
 | Styling & Icons | Tailwind CSS v4 + Lucide React |
+| Maps | Leaflet + OpenStreetMap *(100% free, zero API keys)* |
 | Database & ORM | Neon PostgreSQL + Drizzle ORM (`postgres-js` pooled driver) |
 | Validation & Auth | Zod + `bcryptjs` + salted SHA-256 bearer tokens |
 | MCP Server | `@modelcontextprotocol/sdk` (Streamable HTTP, stateless) |
@@ -183,7 +190,7 @@ Run against `https://twiggy-genie-platform.vercel.app`:
 - **Report:** [evals/reports/production_40.md](./evals/reports/production_40.md)
 
 ### Live Browser Walkthrough (Production)
-Verified all 11 screens end-to-end as a fresh judge user on Vercel with **0 console errors** and **0 HTTP 5xx errors**: landing → register → Genie multi-turn (`search_restaurants` + `get_menu`) → restaurants filter (`40 → 18` Bengaluru) → menu safety rejection (`D0002` HTTP 422 inline block) + add `D0001` → cart `+/-` & budget warning → preview confirmation ID & place order → live timeline & cancel → orders history → profile persistence → MCP guide (8 tools, mobile & desktop) → logout.
+Verified end-to-end as a fresh judge user on Vercel with **0 console errors** and **0 HTTP 5xx errors**: landing → neutral register → Genie inline cards (`Explore Menu` + direct `+ Add` updating Live Cart) → `/restaurants` Leaflet map (18 orange open + 2 gray closed Bengaluru pins, popups) → menu safety rejection (`D0002` HTTP 422 inline block) → cart `+/-`, budget warning & ₹2,000 high-value gate → active `PLACED` order with live Delivery Route Map & progress `%` badge → `/mcp-guide` Interactive Playground (`Mint Eval Token` HTTP 201 → `List 8 Tools` HTTP 200 → `get_menu('R001')` HTTP 200) → profile persistence → logout.
 
 ---
 
